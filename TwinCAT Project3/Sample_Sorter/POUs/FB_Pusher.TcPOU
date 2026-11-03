@@ -1,0 +1,86 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Pusher" Id="{c767d7ee-b65b-4278-8431-358df7116960}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Pusher
+VAR_INPUT
+    bPush           : BOOL;     // rising edge = one push
+    bRetractedFb    : BOOL;
+    bExtendedFb     : BOOL;
+    bManualMode     : BOOL;
+    bManualExtend   : BOOL;     // manual mode: valve follows this
+    bReset          : BOOL;
+END_VAR
+VAR_OUTPUT
+    bExtendOut      : BOOL;     
+    bBusy           : BOOL;
+    bReady          : BOOL;     
+    bFault          : BOOL;
+    nPushCount      : UDINT;
+END_VAR
+VAR
+    rtPush          : R_TRIG;
+    nStep           : INT;
+    nLastStep       : INT;
+    fbTimeout       : TON;
+END_VAR
+VAR CONSTANT
+    T_MOVE          : TIME := T#500MS;  
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[rtPush(CLK := bPush);
+
+CASE nStep OF
+0:  // retracted, waiting
+    bExtendOut := FALSE;
+    IF rtPush.Q AND NOT bFault AND NOT bManualMode THEN
+        nStep := 10;
+    END_IF
+
+10: // push out
+    bExtendOut := TRUE;
+    IF bExtendedFb THEN
+        nStep := 20;
+    END_IF
+
+20: // back
+    bExtendOut := FALSE;
+    IF bRetractedFb THEN
+        nPushCount := nPushCount + 1;
+        nStep      := 0;
+    END_IF
+END_CASE
+
+// When the step changes, IN is FALSE for one cycle and the timer restarts
+fbTimeout(IN := nStep <> 0 AND nStep = nLastStep, PT := T_MOVE);
+nLastStep := nStep;
+
+IF fbTimeout.Q THEN
+    bFault := TRUE;
+    nStep  := 0;
+END_IF
+
+// both end sensors at once 
+IF bExtendedFb AND bRetractedFb THEN
+    bFault := TRUE;
+END_IF
+
+// manual mode
+IF bManualMode AND NOT bFault THEN
+    bExtendOut := bManualExtend;
+    nStep      := 0;
+END_IF
+
+// a faulty cylinder stays back
+IF bFault THEN
+    bExtendOut := FALSE;
+END_IF
+
+IF bReset AND bRetractedFb AND NOT bExtendedFb THEN
+    bFault := FALSE;
+END_IF
+
+bBusy  := nStep <> 0;
+bReady := nStep = 0 AND bRetractedFb AND NOT bFault;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

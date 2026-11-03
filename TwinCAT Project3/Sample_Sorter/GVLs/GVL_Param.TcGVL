@@ -1,0 +1,19 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <GVL Name="GVL_Param" Id="{4b33169e-d529-4321-a954-9eb524514116}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL CONSTANT
+    MAX_TUBES       : INT  := 10;   // max tubes on the belt at once
+
+    // positions along the belt in mm
+    BARCODE_POS     : DINT := 200;
+    PUSHER1_POS     : DINT := 500;
+    PUSHER2_POS     : DINT := 800;
+    EXIT_POS        : DINT := 1100;
+
+    READ_WINDOW     : DINT := 30;   // +/- mm around the reader
+    PUSH_LEAD       : DINT := 20;   
+    BELT_SPEED      : DINT := 100;  
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>

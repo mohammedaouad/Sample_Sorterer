@@ -1,0 +1,174 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Sorter" Id="{198f80b1-b848-4658-941d-841070375b3e}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Sorter
+VAR_INPUT
+    bStart          : BOOL;
+    bStop           : BOOL;     // finish the belt, then IDLE
+    bReset          : BOOL;
+    bManualMode     : BOOL;
+    bManConveyor    : BOOL;     // conveyor runs
+    bManPusher1     : BOOL;     // cylinder out 
+    bManPusher2     : BOOL;
+    bClearBelt      : BOOL;     // operator took all tubes off
+    bResetCounters  : BOOL;
+END_VAR
+VAR_OUTPUT
+    eState          : E_SorterState;
+    sState          : STRING(20);
+    bInfeedEnable   : BOOL;     // upstream may send new tubes
+    bFault          : BOOL;
+    bWarning        : BOOL;     // pusher fault, running in degraded mode
+    sFaultText      : STRING(80);
+
+    nCountBin1      : UDINT;
+    nCountBin2      : UDINT;
+    nCountBin3      : UDINT;
+    nTubesOnBelt    : INT;
+    nMissed         : UDINT;
+END_VAR
+VAR
+    fbConveyor      : FB_Conveyor;
+    fbPusher1       : FB_Pusher;
+    fbPusher2       : FB_Pusher;
+    fbTracking      : FB_Tracking;
+
+    rtStart         : R_TRIG;
+    rtStop          : R_TRIG;
+    rtReset         : R_TRIG;
+    fbStopTimeout   : TON;
+
+    bConveyorRun    : BOOL;
+    bManualActive   : BOOL;
+END_VAR
+VAR CONSTANT
+    T_EMPTY_BELT    : TIME := T#15S;    
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[rtStart(CLK := bStart);
+rtStop(CLK := bStop);
+rtReset(CLK := bReset);
+
+// Faults
+bFault := NOT GVL_IO.bEStopOK OR fbConveyor.bFault OR fbTracking.bOverflow;
+
+IF NOT GVL_IO.bEStopOK THEN
+    sFaultText := 'Emergency stop';
+ELSIF fbConveyor.bFaultFeedback THEN
+    sFaultText := 'Conveyor: no contactor feedback';
+ELSIF fbConveyor.bFaultStall THEN
+    sFaultText := 'Conveyor: belt does not move';
+ELSIF fbTracking.bOverflow THEN
+    sFaultText := 'Too many tubes on the belt, clear the belt';
+ELSE
+    sFaultText := '';
+END_IF
+
+// Warning: a pusher is out, tubes to bin 3
+bWarning := fbPusher1.bFault OR fbPusher2.bFault;
+
+// State machine
+CASE eState OF
+E_SorterState.IDLE:
+    IF bFault THEN
+        eState := E_SorterState.FAULT;
+    ELSIF rtStart.Q AND NOT bManualMode THEN
+        eState := E_SorterState.RUNNING;
+    END_IF
+
+E_SorterState.RUNNING:
+    IF bFault THEN
+        eState := E_SorterState.FAULT;
+    ELSIF rtStop.Q THEN
+        eState := E_SorterState.STOPPING;
+    END_IF
+
+E_SorterState.STOPPING:
+    // no new tubes, run until the belt is empty
+    IF bFault THEN
+        eState := E_SorterState.FAULT;
+    ELSIF fbTracking.nTubesOnBelt = 0 OR fbStopTimeout.Q THEN
+        eState := E_SorterState.IDLE;
+    END_IF
+
+E_SorterState.FAULT:
+    // reset only works when the E-stop is released
+    IF rtReset.Q AND GVL_IO.bEStopOK THEN
+        eState := E_SorterState.IDLE;
+    END_IF
+END_CASE
+
+fbStopTimeout(IN := eState = E_SorterState.STOPPING, PT := T_EMPTY_BELT);
+
+// Manual mode only while IDLE
+bManualActive := bManualMode AND eState = E_SorterState.IDLE;
+
+bConveyorRun  := eState = E_SorterState.RUNNING
+              OR eState = E_SorterState.STOPPING
+              OR (bManualActive AND bManConveyor);
+bInfeedEnable := eState = E_SorterState.RUNNING;
+
+// Devices
+fbConveyor(
+    bEnable         := bConveyorRun AND GVL_IO.bEStopOK,
+    bRunningFb      := GVL_IO.bConveyorRunning,
+    nEncoder        := GVL_IO.nEncoder,
+    bReset          := rtReset.Q);
+
+fbTracking(
+    nPosition       := fbConveyor.nPosition,
+    bEntrySensor    := GVL_IO.bEntrySensor,
+    bBarcodeValid   := GVL_IO.bBarcodeValid,
+    nBarcode        := GVL_IO.nBarcode,
+    bPusher1Ready   := fbPusher1.bReady,
+    bPusher2Ready   := fbPusher2.bReady,
+    bClear          := bClearBelt AND eState <> E_SorterState.RUNNING);
+
+fbPusher1(
+    bPush           := fbTracking.bFirePusher1,
+    bRetractedFb    := GVL_IO.bPusher1Retracted,
+    bExtendedFb     := GVL_IO.bPusher1Extended,
+    bManualMode     := bManualActive,
+    bManualExtend   := bManPusher1,
+    bReset          := rtReset.Q);
+
+fbPusher2(
+    bPush           := fbTracking.bFirePusher2,
+    bRetractedFb    := GVL_IO.bPusher2Retracted,
+    bExtendedFb     := GVL_IO.bPusher2Extended,
+    bManualMode     := bManualActive,
+    bManualExtend   := bManPusher2,
+    bReset          := rtReset.Q);
+
+// Counters
+IF bResetCounters THEN
+    nCountBin1 := 0;
+    nCountBin2 := 0;
+    nCountBin3 := 0;
+END_IF
+IF fbTracking.bFirePusher1 THEN
+    nCountBin1 := nCountBin1 + 1;
+END_IF
+IF fbTracking.bFirePusher2 THEN
+    nCountBin2 := nCountBin2 + 1;
+END_IF
+IF fbTracking.bToBin3 THEN
+    nCountBin3 := nCountBin3 + 1;
+END_IF
+
+nTubesOnBelt := fbTracking.nTubesOnBelt;
+nMissed      := fbTracking.nMissed;
+
+// Outputs
+GVL_IO.bConveyorOn      := fbConveyor.bMotorOn;
+GVL_IO.bPusher1Extend   := fbPusher1.bExtendOut AND GVL_IO.bEStopOK;
+GVL_IO.bPusher2Extend   := fbPusher2.bExtendOut AND GVL_IO.bEStopOK;
+
+GVL_IO.bLampGreen       := eState = E_SorterState.RUNNING;
+GVL_IO.bLampYellow      := eState = E_SorterState.IDLE OR eState = E_SorterState.STOPPING OR bWarning;
+GVL_IO.bLampRed         := eState = E_SorterState.FAULT;
+
+sState := TO_STRING(eState);]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

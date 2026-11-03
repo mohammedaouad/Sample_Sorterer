@@ -1,0 +1,81 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="MAIN" Id="{956a7e06-80b2-400e-bf7e-6d2a953224bd}" SpecialFunc="None">
+    <Declaration><![CDATA[PROGRAM MAIN
+VAR
+    fbSim       : FB_Sim;
+    fbSorter    : FB_Sorter;
+    i           : INT;
+END_VAR
+VAR CONSTANT
+    SCALE       : LREAL := 0.8;     
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// 1. Simulation
+IF GVL_HMI.bSimulation THEN
+    fbSim(
+        bEnable         := TRUE,
+        bAutoFeed       := fbSorter.bInfeedEnable,
+        tFeedInterval   := GVL_HMI.tSimFeedInterval,
+        bFeedOne        := GVL_HMI.bSimFeedOne,
+        bEStopOK        := GVL_HMI.bSimEStopOK,
+        bNoRead         := GVL_HMI.bSimNoRead,
+        bPusher1Stuck   := GVL_HMI.bSimPusher1Stuck,
+        bNoMotorFb      := GVL_HMI.bSimNoMotorFb);
+END_IF
+
+// 2. Sorter
+fbSorter(
+    bStart          := GVL_HMI.bStart OR GVL_IO.bStartButton,
+    bStop           := GVL_HMI.bStop OR GVL_IO.bStopButton,
+    bReset          := GVL_HMI.bReset OR GVL_IO.bResetButton,
+    bManualMode     := GVL_HMI.bManualMode,
+    bManConveyor    := GVL_HMI.bManConveyor,
+    bManPusher1     := GVL_HMI.bManPusher1,
+    bManPusher2     := GVL_HMI.bManPusher2,
+    bClearBelt      := GVL_HMI.bClearBelt,
+    bResetCounters  := GVL_HMI.bResetCounters);
+
+// 3. Status for the HMI
+GVL_HMI.sState          := fbSorter.sState;
+GVL_HMI.sFaultText      := fbSorter.sFaultText;
+GVL_HMI.bFault          := fbSorter.bFault;
+GVL_HMI.bWarning        := fbSorter.bWarning;
+GVL_HMI.nCountBin1      := fbSorter.nCountBin1;
+GVL_HMI.nCountBin2      := fbSorter.nCountBin2;
+GVL_HMI.nCountBin3      := fbSorter.nCountBin3;
+GVL_HMI.nTubesOnBelt    := fbSorter.nTubesOnBelt;
+GVL_HMI.nMissed         := fbSorter.nMissed;
+
+GVL_HMI.nSimBin1        := fbSim.nBin1;
+GVL_HMI.nSimBin2        := fbSim.nBin2;
+GVL_HMI.nSimBin3        := fbSim.nBin3;
+GVL_HMI.nSimWrong       := fbSim.nWrongBin;
+
+// 4. Animation
+FOR i := 1 TO GVL_Param.MAX_TUBES DO
+    GVL_HMI.aTubeHidden[i] := NOT fbSim.aTubes[i].bActive
+                              OR fbSim.aTubes[i].fPos < 0.0;
+
+    IF fbSim.aTubes[i].bActive AND fbSim.aTubes[i].fPos >= 0.0 THEN
+        GVL_HMI.aTubeX[i] := LREAL_TO_INT(fbSim.aTubes[i].fPos * SCALE);
+    ELSE
+        GVL_HMI.aTubeX[i] := -1000; 
+    END_IF
+
+    CASE fbSim.aTubes[i].eType OF
+        E_SampleType.HEMATOLOGY:
+            GVL_HMI.aTubeLabel[i] := 'H';
+        E_SampleType.CHEMISTRY:
+            GVL_HMI.aTubeLabel[i] := 'C';
+        ELSE
+            GVL_HMI.aTubeLabel[i] := '?';
+    END_CASE
+END_FOR
+
+GVL_HMI.nPusher1Y   := SEL(GVL_IO.bPusher1Extended, 0, 30);
+GVL_HMI.nPusher2Y   := SEL(GVL_IO.bPusher2Extended, 0, 30);
+GVL_HMI.bConveyorOn := GVL_IO.bConveyorOn;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

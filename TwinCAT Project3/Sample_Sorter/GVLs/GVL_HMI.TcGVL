@@ -1,0 +1,49 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <GVL Name="GVL_HMI" Id="{a10b5305-eb55-4ba1-8297-6ab8511a63f0}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    bStart              : BOOL;
+    bStop               : BOOL;
+    bReset              : BOOL;
+    bManualMode         : BOOL;     
+    bManConveyor        : BOOL;     
+    bManPusher1         : BOOL;     
+    bManPusher2         : BOOL;
+    bClearBelt          : BOOL;
+    bResetCounters      : BOOL;
+
+    // Simulation
+    bSimulation         : BOOL := TRUE;
+    bSimEStopOK         : BOOL := TRUE;
+    bSimFeedOne         : BOOL;
+    tSimFeedInterval    : TIME := T#1500MS;
+    bSimNoRead          : BOOL;
+    bSimPusher1Stuck    : BOOL;
+    bSimNoMotorFb       : BOOL;
+
+    // Status
+    sState              : STRING(20);
+    sFaultText          : STRING(80);
+    bFault              : BOOL;
+    bWarning            : BOOL;
+    nCountBin1          : UDINT;
+    nCountBin2          : UDINT;
+    nCountBin3          : UDINT;
+    nTubesOnBelt        : INT;
+    nMissed             : UDINT;
+    nSimBin1            : UDINT;    
+    nSimBin2            : UDINT;
+    nSimBin3            : UDINT;
+    nSimWrong           : UDINT;
+
+    // HMI animation
+    aTubeX              : ARRAY[1..GVL_Param.MAX_TUBES] OF INT;     
+    aTubeHidden         : ARRAY[1..GVL_Param.MAX_TUBES] OF BOOL;
+    aTubeLabel          : ARRAY[1..GVL_Param.MAX_TUBES] OF STRING(2);
+    nPusher1Y           : INT;      
+    nPusher2Y           : INT;
+    bConveyorOn         : BOOL;
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>

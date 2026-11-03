@@ -1,0 +1,139 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Tracking" Id="{26eb086c-b862-4b3c-af0f-136c5d096898}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Tracking
+VAR_INPUT
+    nPosition       : DINT;     // belt position from FB_Conveyor
+    bEntrySensor    : BOOL;    
+    bBarcodeValid   : BOOL;
+    nBarcode        : INT;
+    bPusher1Ready   : BOOL;
+    bPusher2Ready   : BOOL;
+    bClear          : BOOL;     // belt was emptied by hand
+END_VAR
+VAR_OUTPUT
+    bFirePusher1    : BOOL;     
+    bFirePusher2    : BOOL;
+    bToBin3         : BOOL;     // one cycle, tube left the belt at the end
+    nTubesOnBelt    : INT;
+    nMissed         : UDINT;    // pusher was not ready, tube to bin 3
+    bOverflow       : BOOL;     // more tubes than the list can hold
+END_VAR
+VAR
+    aTubes          : ARRAY[1..GVL_Param.MAX_TUBES] OF ST_Tube;
+    rtEntry         : R_TRIG;
+    rtBarcode       : R_TRIG;
+    nNextId         : UDINT := 1;
+    nOffset         : DINT;     // how far a tube has travelled since B1
+    i               : INT;
+    bAdded          : BOOL;
+    bAssigned       : BOOL;
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// pulses from the last cycle go back to FALSE
+bFirePusher1 := FALSE;
+bFirePusher2 := FALSE;
+bToBin3      := FALSE;
+
+// 1. New tube at B1
+rtEntry(CLK := bEntrySensor);
+IF rtEntry.Q THEN
+    bAdded := FALSE;
+    FOR i := 1 TO GVL_Param.MAX_TUBES DO
+        IF NOT bAdded AND NOT aTubes[i].bActive THEN
+            aTubes[i].bActive   := TRUE;
+            aTubes[i].nId       := nNextId;
+            aTubes[i].eType     := E_SampleType.UNKNOWN;
+            aTubes[i].bRead     := FALSE;
+            aTubes[i].nEntryPos := nPosition;
+            nNextId := nNextId + 1;
+            bAdded  := TRUE;
+        END_IF
+    END_FOR
+
+    IF NOT bAdded THEN
+        bOverflow := TRUE;
+    END_IF
+END_IF
+
+// 2. Barcode
+rtBarcode(CLK := bBarcodeValid);
+IF rtBarcode.Q THEN
+    bAssigned := FALSE;
+    FOR i := 1 TO GVL_Param.MAX_TUBES DO
+        nOffset := nPosition - aTubes[i].nEntryPos;
+        IF NOT bAssigned AND aTubes[i].bActive AND NOT aTubes[i].bRead
+            AND ABS(nOffset - GVL_Param.BARCODE_POS) <= GVL_Param.READ_WINDOW THEN
+
+            CASE nBarcode OF
+            1:  aTubes[i].eType := E_SampleType.HEMATOLOGY;
+            2:  aTubes[i].eType := E_SampleType.CHEMISTRY;
+            ELSE
+                aTubes[i].eType := E_SampleType.UNKNOWN;
+            END_CASE
+            aTubes[i].bRead := TRUE;
+            bAssigned := TRUE;
+        END_IF
+    END_FOR
+END_IF
+
+// 3. Go through every tube on the belt
+nTubesOnBelt := 0;
+FOR i := 1 TO GVL_Param.MAX_TUBES DO
+    IF aTubes[i].bActive THEN
+        nOffset := nPosition - aTubes[i].nEntryPos;
+        // passed the reader without a code = no read
+        IF NOT aTubes[i].bRead
+            AND nOffset > GVL_Param.BARCODE_POS + GVL_Param.READ_WINDOW THEN
+            aTubes[i].bRead := TRUE;
+            aTubes[i].eType := E_SampleType.UNKNOWN;
+        END_IF
+
+        // hematology: pusher 1
+        IF aTubes[i].eType = E_SampleType.HEMATOLOGY
+            AND nOffset >= GVL_Param.PUSHER1_POS - GVL_Param.PUSH_LEAD THEN
+            IF bPusher1Ready AND NOT bFirePusher1 THEN
+                bFirePusher1      := TRUE;
+                aTubes[i].bActive := FALSE;
+            ELSE
+                // pusher not ready: let the tube run to bin 3
+                aTubes[i].eType := E_SampleType.UNKNOWN;
+                nMissed := nMissed + 1;
+            END_IF
+        END_IF
+
+        // chemistry: pusher 2
+        IF aTubes[i].eType = E_SampleType.CHEMISTRY
+            AND nOffset >= GVL_Param.PUSHER2_POS - GVL_Param.PUSH_LEAD THEN
+            IF bPusher2Ready AND NOT bFirePusher2 THEN
+                bFirePusher2      := TRUE;
+                aTubes[i].bActive := FALSE;
+            ELSE
+                aTubes[i].eType := E_SampleType.UNKNOWN;
+                nMissed := nMissed + 1;
+            END_IF
+        END_IF
+
+        // end of the belt: to bin 3
+        IF aTubes[i].bActive AND nOffset >= GVL_Param.EXIT_POS THEN
+            aTubes[i].bActive := FALSE;
+            bToBin3 := TRUE;
+        END_IF
+
+        IF aTubes[i].bActive THEN
+            nTubesOnBelt := nTubesOnBelt + 1;
+        END_IF
+    END_IF
+END_FOR
+
+// 4. Belt emptied by hand: forget everything
+IF bClear THEN
+    FOR i := 1 TO GVL_Param.MAX_TUBES DO
+        aTubes[i].bActive := FALSE;
+    END_FOR
+    nTubesOnBelt := 0;
+    bOverflow    := FALSE;
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

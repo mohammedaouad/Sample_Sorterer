@@ -1,0 +1,19 @@
+# TwinCAT
+*.~u
+*.tpy
+*.tclrs
+*.compileinfo
+*.library
+_Boot/
+_CompileInfo/
+_Libraries/
+*.suo
+*.user
+.vs/
+
+# TwinCAT HMI
+.hmishare/
+.hmipkgs/
+.hmiframework/
+bin/
+obj/

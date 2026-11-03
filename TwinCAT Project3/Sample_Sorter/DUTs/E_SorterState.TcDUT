@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_SorterState" Id="{bd737edc-8493-468a-a121-b55d6889f251}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+{attribute 'strict'}
+{attribute 'to_string'}
+TYPE E_SorterState :
+(
+    IDLE        := 0,   // stopped, ready to start
+    RUNNING     := 10,  // conveyor runs
+    STOPPING    := 20,  // no new tubes, belt runs until it is empty
+    FAULT       := 99   // something went wrong, reset needed
+) INT;
+END_TYPE]]></Declaration>
+  </DUT>
+</TcPlcObject>

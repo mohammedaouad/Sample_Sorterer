@@ -1,0 +1,59 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Conveyor" Id="{a6a84d7a-7ba6-4288-8002-faf56667d5ce}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Conveyor
+VAR_INPUT
+    bEnable         : BOOL;     // run request from FB_Sorter
+    bRunningFb      : BOOL;     // contactor K1 feedback
+    nEncoder        : DINT;     // encoder counts, 1 count = 1 mm
+    bReset          : BOOL;
+END_VAR
+VAR_OUTPUT
+    bMotorOn        : BOOL;     // to K1
+    bRunning        : BOOL;     // motor on 
+    nPosition       : DINT;     // in mm
+    bFault          : BOOL;
+    bFaultFeedback  : BOOL;     // K1 did not answer
+    bFaultStall     : BOOL;     // motor on, belt does not move
+END_VAR
+VAR
+    fbFeedbackTimer : TON;
+    fbStallTimer    : TON;
+    nLastEncoder    : DINT;
+    bMoving         : BOOL;
+END_VAR
+VAR CONSTANT
+    T_FEEDBACK      : TIME := T#1S;
+    T_STALL         : TIME := T#2S;
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// Motor command
+bMotorOn := bEnable AND NOT bFault;
+
+// Feedback: motor ordered but the contactor does not answer
+fbFeedbackTimer(IN := bMotorOn AND NOT bRunningFb, PT := T_FEEDBACK);
+IF fbFeedbackTimer.Q THEN
+    bFaultFeedback := TRUE;
+END_IF
+
+// Stall: motor runs but the encoder does not count 
+bMoving      := nEncoder <> nLastEncoder;
+nLastEncoder := nEncoder;
+fbStallTimer(IN := bMotorOn AND bRunningFb AND NOT bMoving, PT := T_STALL);
+IF fbStallTimer.Q THEN
+    bFaultStall := TRUE;
+END_IF
+
+bFault := bFaultFeedback OR bFaultStall;
+
+// Reset only with the motor off
+IF bReset AND NOT bEnable THEN
+    bFaultFeedback := FALSE;
+    bFaultStall    := FALSE;
+END_IF
+
+bRunning  := bMotorOn AND bRunningFb;
+nPosition := nEncoder;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

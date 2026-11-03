@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_Tube" Id="{b543db1e-88f7-4267-be1d-76ca296877d7}">
+    <Declaration><![CDATA[TYPE ST_Tube :
+STRUCT
+    bActive     : BOOL;             // slot in the list is used
+    nId         : UDINT;            // running number
+    eType       : E_SampleType;     // from the barcode reader
+    bRead       : BOOL;             // barcode already read
+    nEntryPos   : DINT;             // encoder position when the tube passed B1
+END_STRUCT
+END_TYPE]]></Declaration>
+  </DUT>
+</TcPlcObject>

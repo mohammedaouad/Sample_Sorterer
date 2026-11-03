@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_SampleType" Id="{6a3eb72b-b5f4-4bd2-9866-12b7a9dba523}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+{attribute 'strict'}
+{attribute 'to_string'}
+TYPE E_SampleType :
+(
+    UNKNOWN     := 0,   // no read or unknown tubes,to bin 3
+    HEMATOLOGY  := 1,   // bin 1
+    CHEMISTRY   := 2    // bin 2
+) INT;
+END_TYPE]]></Declaration>
+  </DUT>
+</TcPlcObject>

@@ -1,0 +1,176 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Sim" Id="{c81810b8-b1e8-47c7-81f3-4f5d3cd73a32}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Sim
+VAR_INPUT
+    bEnable         : BOOL;
+    bAutoFeed       : BOOL;                 // new tube every tFeedInterval
+    tFeedInterval   : TIME := T#1500MS;
+    bFeedOne        : BOOL;                 // rising edge = one tube
+    bEStopOK        : BOOL := TRUE;
+
+    // fault injection
+    bNoRead         : BOOL;                 // reader gives no code
+    bPusher1Stuck   : BOOL;                 // cylinder 1 does not move
+    bNoMotorFb      : BOOL;                 // contactor feedback missing
+END_VAR
+VAR_OUTPUT
+    aTubes          : ARRAY[1..GVL_Param.MAX_TUBES] OF ST_SimTube;  // for the HMI
+    nBin1           : UDINT;                // where the tubes really ended up
+    nBin2           : UDINT;
+    nBin3           : UDINT;
+    nWrongBin       : UDINT;                // tube in a bin that does not match its type
+END_VAR
+VAR
+    fCycleTime      : LREAL;                // s
+    fBelt           : LREAL;                // mm, real belt position
+    fStep           : LREAL;                // mm moved in this cycle
+    fOldPos         : LREAL;
+
+    fbMotorDelay    : TON;
+    fbFeedTimer     : TON;
+    rtFeedOne       : R_TRIG;
+    bNewTube        : BOOL;
+    nFeedCount      : UDINT;
+
+    fbBarcodePulse  : TP;
+    bStartRead      : BOOL;
+
+    fbP1Out         : TON;
+    fbP1In          : TON;
+    fbP2Out         : TON;
+    fbP2In          : TON;
+
+    i               : INT;
+    bFound          : BOOL;
+END_VAR
+VAR CONSTANT
+    TUBE_WIDTH      : LREAL := 16.0;        // mm
+    PUSH_ZONE       : LREAL := 30.0;        // pusher reaches tubes within +/- this
+    T_VALVE         : TIME  := T#150MS;
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF NOT bEnable THEN
+    RETURN;
+END_IF
+
+// cycle time of this task in seconds (CycleTime is in 100 ns steps)
+fCycleTime := UDINT_TO_LREAL(_TaskInfo[GETCURTASKINDEXEX()].CycleTime) / 1.0E7;
+
+// Panel
+GVL_IO.bEStopOK := bEStopOK;
+
+// Conveyor: the contactor needs a moment, then the belt moves
+fbMotorDelay(IN := GVL_IO.bConveyorOn, PT := T#200MS);
+GVL_IO.bConveyorRunning := fbMotorDelay.Q AND NOT bNoMotorFb;
+
+IF fbMotorDelay.Q THEN
+    fStep := DINT_TO_LREAL(GVL_Param.BELT_SPEED) * fCycleTime;
+ELSE
+    fStep := 0.0;
+END_IF
+fBelt := fBelt + fStep;
+GVL_IO.nEncoder := LREAL_TO_DINT(fBelt);
+
+// Pushers: end position feedback after the valve delay
+fbP1Out(IN := GVL_IO.bPusher1Extend AND NOT bPusher1Stuck, PT := T_VALVE);
+fbP1In(IN := NOT GVL_IO.bPusher1Extend, PT := T_VALVE);
+GVL_IO.bPusher1Extended  := fbP1Out.Q;
+GVL_IO.bPusher1Retracted := fbP1In.Q OR bPusher1Stuck;
+
+fbP2Out(IN := GVL_IO.bPusher2Extend, PT := T_VALVE);
+fbP2In(IN := NOT GVL_IO.bPusher2Extend, PT := T_VALVE);
+GVL_IO.bPusher2Extended  := fbP2Out.Q;
+GVL_IO.bPusher2Retracted := fbP2In.Q;
+
+// New tubes. The timer restarts itself: Q is TRUE for one cycle
+rtFeedOne(CLK := bFeedOne);
+fbFeedTimer(IN := bAutoFeed AND fbMotorDelay.Q AND NOT fbFeedTimer.Q, PT := tFeedInterval);
+bNewTube := rtFeedOne.Q OR fbFeedTimer.Q;
+
+IF bNewTube THEN
+    bFound := FALSE;
+    FOR i := 1 TO GVL_Param.MAX_TUBES DO
+        IF NOT bFound AND NOT aTubes[i].bActive THEN
+            aTubes[i].bActive := TRUE;
+            aTubes[i].fPos    := -20.0;     // just before B1
+
+            // fixed pattern, so a test run is repeatable
+            CASE UDINT_TO_INT(nFeedCount MOD 5) OF
+            0, 3:   aTubes[i].eType := E_SampleType.HEMATOLOGY;
+            1, 4:   aTubes[i].eType := E_SampleType.CHEMISTRY;
+            ELSE
+                    aTubes[i].eType := E_SampleType.UNKNOWN;
+            END_CASE
+
+            nFeedCount := nFeedCount + 1;
+            bFound     := TRUE;
+        END_IF
+    END_FOR
+END_IF
+
+// Move the tubes, switch the sensors
+GVL_IO.bEntrySensor := FALSE;
+GVL_IO.bExitSensor  := FALSE;
+bStartRead          := FALSE;
+
+FOR i := 1 TO GVL_Param.MAX_TUBES DO
+    IF aTubes[i].bActive THEN
+        fOldPos := aTubes[i].fPos;
+        aTubes[i].fPos := aTubes[i].fPos + fStep;
+
+        // photo eyes see the tube while it is in front of them
+        IF aTubes[i].fPos >= 0.0 AND aTubes[i].fPos < TUBE_WIDTH THEN
+            GVL_IO.bEntrySensor := TRUE;
+        END_IF
+        IF aTubes[i].fPos >= DINT_TO_LREAL(GVL_Param.EXIT_POS)
+            AND aTubes[i].fPos < DINT_TO_LREAL(GVL_Param.EXIT_POS) + TUBE_WIDTH THEN
+            GVL_IO.bExitSensor := TRUE;
+        END_IF
+
+        // reader fires once, when the tube crosses it
+        IF fOldPos < DINT_TO_LREAL(GVL_Param.BARCODE_POS)
+            AND aTubes[i].fPos >= DINT_TO_LREAL(GVL_Param.BARCODE_POS)
+            AND NOT bNoRead THEN
+            CASE aTubes[i].eType OF
+            E_SampleType.HEMATOLOGY:    GVL_IO.nBarcode := 1;
+            E_SampleType.CHEMISTRY:     GVL_IO.nBarcode := 2;
+            ELSE                        GVL_IO.nBarcode := 9;   // code we do not know
+            END_CASE
+            bStartRead := TRUE;
+        END_IF
+
+        // where does the tube end up?
+        IF GVL_IO.bPusher1Extended
+            AND ABS(aTubes[i].fPos - DINT_TO_LREAL(GVL_Param.PUSHER1_POS)) <= PUSH_ZONE THEN
+            aTubes[i].bActive := FALSE;
+            nBin1 := nBin1 + 1;
+            IF aTubes[i].eType <> E_SampleType.HEMATOLOGY THEN
+                nWrongBin := nWrongBin + 1;
+            END_IF
+
+        ELSIF GVL_IO.bPusher2Extended
+            AND ABS(aTubes[i].fPos - DINT_TO_LREAL(GVL_Param.PUSHER2_POS)) <= PUSH_ZONE THEN
+            aTubes[i].bActive := FALSE;
+            nBin2 := nBin2 + 1;
+            IF aTubes[i].eType <> E_SampleType.CHEMISTRY THEN
+                nWrongBin := nWrongBin + 1;
+            END_IF
+
+        ELSIF aTubes[i].fPos >= DINT_TO_LREAL(GVL_Param.EXIT_POS) + TUBE_WIDTH THEN
+            // falls off the end. Missed tubes also land here and count as wrong
+            aTubes[i].bActive := FALSE;
+            nBin3 := nBin3 + 1;
+            IF aTubes[i].eType <> E_SampleType.UNKNOWN THEN
+                nWrongBin := nWrongBin + 1;
+            END_IF
+        END_IF
+    END_IF
+END_FOR
+
+// reader output: valid for 50 ms
+fbBarcodePulse(IN := bStartRead, PT := T#50MS);
+GVL_IO.bBarcodeValid := fbBarcodePulse.Q;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

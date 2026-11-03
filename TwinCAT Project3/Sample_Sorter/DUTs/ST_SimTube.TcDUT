@@ -1,0 +1,12 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_SimTube" Id="{c2167eab-04d6-44a7-91f2-6761cc8bac5e}">
+    <Declaration><![CDATA[TYPE ST_SimTube :
+STRUCT
+    bActive     : BOOL;
+    fPos        : LREAL;            // mm from B1
+    eType       : E_SampleType;    
+END_STRUCT
+END_TYPE]]></Declaration>
+  </DUT>
+</TcPlcObject>
